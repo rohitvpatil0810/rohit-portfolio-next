@@ -61,6 +61,23 @@ export const projectsList: Project[] = [
     ],
   },
   {
+    cover_image: "/projects-cover/benchcrate.png",
+    name: "Benchcrate",
+    description:
+      "Benchcrate is a local-first developer utilities platform with 18 browser-based tools for JSON, APIs, encoding, crypto, JWTs, YAML/TOML/XML, SQL, CSV, cron, time, logs, and mock data. Everything runs locally in the browser with no backend, accounts, or uploads, using IndexedDB for saved workspaces and the Web Crypto API for hashing. Each tool has its own statically prerendered, indexable page for SEO.",
+    live_preview: "https://benchcrate.rohitpatil.net/",
+    github_link: "https://github.com/rohitvpatil0810/benchcrate",
+    technologies: [
+      "React",
+      "TypeScript",
+      "Vite",
+      "Tailwind CSS",
+      "IndexedDB",
+      "Web Crypto API",
+      "Cloudflare Workers",
+    ],
+  },
+  {
     cover_image: "/projects-cover/log-ingestor-and-query-interface.png",
     name: "Log Ingestor and Query Interface",
     description:
