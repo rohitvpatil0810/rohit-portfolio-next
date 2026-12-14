@@ -45,6 +45,14 @@ A small detail I liked: when two devices are *both* playing, the winner is which
 
 The content script on `music.youtube.com` polls `navigator.mediaSession` every couple of seconds (title, artist, album, artwork, playback state) and forwards changes to the background worker. The worker then posts the winning tab to the server.
 
+### Multiple tabs, one winner
+
+Multiple open YT Music tabs was the case I kept tripping over in real use. The background worker keeps a small data structure for it, `PartitionedTabsQueue`: two `Map`s keyed by tab ID, one for tabs currently playing and one for tabs that are not. Every report from a content script moves its tab into the partition matching its playback state, so a paused-to-playing transition promotes the tab and pausing demotes it back.
+
+Picking the winner is then deliberately boring: the first entry in the playing partition wins, and only if nothing is playing does the first paused tab win. Map insertion order decides ties between two playing tabs, which is crude. I would rather have the earliest inserted playing tab win than the most recently updated one, and for a personal tool predictable beats clever here.
+
+Closing a tab matters as much as opening one. On `chrome.tabs.onRemoved` the tab is dropped from both partitions and its client entry is deleted from the sync server. That way, if the closed tab was the winner, the next tab takes over locally and the server-side winner falls back too, instead of every widget being stuck showing a song from a tab that no longer exists.
+
 Everything about Manifest V3 fights long-lived assumptions: the service worker is ephemeral, so the design leans on short ticks and idempotent re-posts instead of persistent connections. One race I had to fix properly: enabling **Private session** (a mode where the extension stops syncing entirely) first deletes the current state from the server. If a tick fired in between, it would immediately re-post what we just deleted, so private mode sets a synchronous blocking flag *before* the async delete.
 
 ## The Android side: artwork that isn't a URL
