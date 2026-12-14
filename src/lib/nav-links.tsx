@@ -20,6 +20,10 @@ export const navLinks = [
     label: "Education",
   },
   {
+    href: "/blog",
+    label: "Blog",
+  },
+  {
     href: "contact",
     label: "Contact",
   },

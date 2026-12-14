@@ -46,3 +46,10 @@ html {
     scroll-behavior: smooth;
 }
 
+/* Blog article tables can overflow on small screens */
+.prose table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+

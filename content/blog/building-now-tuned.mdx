@@ -1,0 +1,105 @@
+---
+title: "Building now-tuned: syncing YouTube Music across my phone, browser, and a tiny Go server"
+description: "How I built a self-hosted, cross-platform now-playing sync (a Chrome extension, an Android app, and a Go server), plus the interesting API walls I hit along the way."
+date: "2026-12-14"
+tags: ["Go", "WebSockets", "Android", "Chrome Extension", "MediaSession API"]
+image: "/projects-cover/now-tuned.png"
+---
+
+I listen to YouTube Music all day, on desktop in a browser tab and on my phone in the Android app. I wanted one simple thing: whatever is playing *anywhere* should be visible *everywhere*, including on a small widget. No account, no third-party service, just my own devices talking to my own tiny server.
+
+![now-tuned architecture diagram: a Chrome extension and an Android app report playback state to a Go sync server, which fans the winning state out to widgets and readers](/projects-cover/now-tuned.svg)
+
+That became **now-tuned**, a three-piece system:
+
+```text
+Chrome extension (MV3) ──┐
+                         ├──►  Go sync server  ──►  WebSocket readers / widgets
+Android app ─────────────┘        │
+                        token-authenticated writes,
+                        public reads (personal server)
+```
+
+- [Chrome extension](https://github.com/rohitvpatil0810/now-tuned-chrome-extension): reads the YouTube Music tab's MediaSession and reports it.
+- [Android app](https://github.com/rohitvpatil0810/now-tuned-app): watches the YouTube Music app's media session via a `NotificationListenerService`.
+- [Sync server](https://github.com/rohitvpatil0810/now-tuned-sync-server): a small Go service that stores each client's latest state, picks a "winner," and fans it out over REST and WebSocket.
+
+## The winner problem
+
+The moment you have two clients, you have a disagreement problem: my phone says *paused*, my desktop says *playing*. What should widgets show?
+
+The server solves this the way I found least surprising: state is partitioned **per client**, and anything in *playing* state beats anything paused. But the same logic lives on the clients too. The Chrome extension can have several YT Music tabs open, so its background worker keeps a per-tab queue and picks the same winner (a playing tab beats paused ones) before posting anything:
+
+| Endpoint        | Auth         | Purpose                              |
+| --------------- | ------------ | ------------------------------------ |
+| `POST /music-state` | Bearer token | A client reports its current state   |
+| `DELETE /music-state/delete` | Bearer token | A client removes its state |
+| `GET /music-state/winner` | Public | Current winning state as JSON     |
+| `GET /music-state/winner/ws` | Public | WebSocket stream of winner updates |
+
+State is held in memory only. If the server restarts, the slate is clean and clients simply re-post on their next change. Both clients also dedupe aggressively: they only POST when the winner actually changes, not on a timer.
+
+A small detail I liked: when two devices are *both* playing, the winner is whichever Go map iteration lands on first. For a personal tool that's fine, because in practice you're only ever playing in one place.
+
+## The Chrome side: living in a service worker
+
+The content script on `music.youtube.com` polls `navigator.mediaSession` every couple of seconds (title, artist, album, artwork, playback state) and forwards changes to the background worker. The worker then posts the winning tab to the server.
+
+Everything about Manifest V3 fights long-lived assumptions: the service worker is ephemeral, so the design leans on short ticks and idempotent re-posts instead of persistent connections. One race I had to fix properly: enabling **Private session** (a mode where the extension stops syncing entirely) first deletes the current state from the server. If a tick fired in between, it would immediately re-post what we just deleted, so private mode sets a synchronous blocking flag *before* the async delete.
+
+## The Android side: artwork that isn't a URL
+
+On Android, a `NotificationListenerService` gets access to active media sessions through `MediaSessionManager`. I register a `MediaController.Callback` for the YouTube Music package and re-sync whenever metadata or playback state changes.
+
+The annoying part was artwork. Desktop Chrome gives you artwork as remote URLs. The YouTube Music *Android app* mostly exposes a local Bitmap. The URIs are absent or device-local, useless to a server or widget on another machine. So the app downscales the bitmap (max 512px, JPEG quality 80) and sends it as a `data:` URI, cached per track so play/pause events don't re-encode the same image. It's less elegant than a URL, but the server stores the string opaquely and every reader just renders `data:` images the same way.
+
+## A WebSocket bug worth writing home about
+
+Early on, production logs filled with `write: broken pipe` errors. Readers (popups, widgets) disconnect constantly, and the server only discovered that when it next tried to broadcast to a dead socket.
+
+The fix was to stop waiting for writes to fail:
+
+- a dedicated goroutine **reads** from each connection purely to detect disconnection the moment it happens,
+- a `select` loop coordinates that signal with normal message delivery,
+- every write gets a **10-second deadline** so one stale client can't hang the loop,
+- and cleanup is deferred: unregister from the broadcast list, close the send channel, done.
+
+```go
+go func() {
+    defer close(client.done)
+    for {
+        _, _, err := conn.ReadMessage()
+        if err != nil {
+            cancel() // signal: this client is gone
+            return
+        }
+    }
+}()
+```
+
+Proactive disconnection detection instead of reactive error logging. Simple lesson, reinforced.
+
+## Auth: fail closed
+
+Writes require `Authorization: Bearer <token>`, with one 256-bit token per device generated from the server's environment. If no tokens are configured, the server refuses to start at all. I'd rather have it crash loudly on deploy than silently accept writes from the internet. Reads stay public because the only intended readers are my own widgets; this is a single-owner server, and that trade-off is deliberate.
+
+## The detour: can I *control* playback remotely?
+
+Halfway through, I asked the obvious follow-up question: if now-tuned can *see* playback everywhere, why not *control* it: pause the desktop tab from my phone, skip from the couch?
+
+This is where the platforms diverge sharply:
+
+- **Android has a real dispatch API.** `MediaController.TransportControls` lets a peer app call `play()`, `pause()`, `skipToNext()`, `seekTo()` on another app's session. Apps are peers in the OS media framework.
+- **The web has no equivalent.** The MediaSession API lets a *page* register handlers (`play`, `pause`, `nexttrack`, …), but those handlers are only ever invoked by the user agent: media keys, lock-screen controls, the browser's own media UI. The interface has setters only: no way to dispatch an action, and no way for an extension's content script (a separate, isolated JS world) to fetch and invoke the handler YouTube Music registered.
+
+So on desktop, "remote control" would mean clicking the player-bar buttons in the DOM (brittle against YouTube Music UI changes) or using the `debugger` permission to fake media-key events, which is intrusive for what it buys. I dropped the idea. Now-tuned stays a one-way sync, which is the part that's actually reliable.
+
+Publishing a *live* now-playing widget on a public website was a separate decision with the same flavour: syncing to my own devices and broadcasting to everyone are different products. I'd have to want the second one on purpose, and I don't.
+
+## What I took away
+
+- Specs are worth reading when an API feels *almost* right. The MediaSession "who is allowed to trigger this" model explained in one section why remote control wasn't going to happen cleanly.
+- Platform constraints shape architecture more than preferences do: MV3's ephemeral worker, Android's bitmap-only artwork, and bearer-token fail-closed auth all ended up defining the design.
+- In-memory state + dedupe + "clients re-post on change" is a surprisingly sturdy foundation for a personal real-time system. The server has been boring in the best way since.
+
+The three repos are linked at the top of this post if you want to poke at the code, including the WebSocket broken-pipe write-up in the server repo, which goes into more detail than fits here.
