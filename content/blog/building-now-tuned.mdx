@@ -53,7 +53,7 @@ Picking the winner is then deliberately boring: the first entry in the playing p
 
 Closing a tab matters as much as opening one. On `chrome.tabs.onRemoved` the tab is dropped from both partitions and its client entry is deleted from the sync server. That way, if the closed tab was the winner, the next tab takes over locally and the server-side winner falls back too, instead of every widget being stuck showing a song from a tab that no longer exists.
 
-Everything about Manifest V3 fights long-lived assumptions: the service worker is ephemeral, so the design leans on short ticks and idempotent re-posts instead of persistent connections. One race I had to fix properly: enabling **Private session** (a mode where the extension stops syncing entirely) first deletes the current state from the server. If a tick fired in between, it would immediately re-post what we just deleted, so private mode sets a synchronous blocking flag *before* the async delete.
+Everything about Manifest V3 fights long-lived assumptions: the service worker is ephemeral, so the design leans on short ticks and idempotent re-posts instead of persistent connections. A **Private session** mode rounds this out: turning it on deletes the current state from the server and stops syncing entirely until it is turned off again.
 
 ## The Android side: artwork that isn't a URL
 
