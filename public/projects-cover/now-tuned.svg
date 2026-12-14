@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="Arial, Helvetica, sans-serif">
+  <rect width="1200" height="630" fill="#121212"/>
+  <rect x="24" y="24" width="1152" height="582" rx="24" fill="none" stroke="#2a2a2a" stroke-width="2"/>
+
+  <text x="80" y="105" font-size="54" font-weight="bold" fill="#ACF39D">now-tuned</text>
+  <text x="82" y="145" font-size="24" fill="#9ca3af">YouTube Music, synced across devices</text>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ACF39D"/>
+    </marker>
+  </defs>
+
+  <!-- left boxes -->
+  <rect x="80" y="190" width="300" height="92" rx="16" fill="#1a1a1a" stroke="#4b5563" stroke-width="2"/>
+  <text x="230" y="230" text-anchor="middle" font-size="25" font-weight="bold" fill="#ffffff">Chrome extension</text>
+  <text x="230" y="260" text-anchor="middle" font-size="17" fill="#9ca3af">MV3 · MediaSession reader</text>
+
+  <rect x="80" y="350" width="300" height="92" rx="16" fill="#1a1a1a" stroke="#4b5563" stroke-width="2"/>
+  <text x="230" y="390" text-anchor="middle" font-size="25" font-weight="bold" fill="#ffffff">Android app</text>
+  <text x="230" y="420" text-anchor="middle" font-size="17" fill="#9ca3af">NotificationListenerService</text>
+
+  <!-- center box -->
+  <rect x="470" y="265" width="280" height="115" rx="16" fill="#ACF39D"/>
+  <text x="610" y="310" text-anchor="middle" font-size="27" font-weight="bold" fill="#121212">Go sync server</text>
+  <text x="610" y="340" text-anchor="middle" font-size="17" fill="#1f2937">winner: playing beats paused</text>
+  <text x="610" y="363" text-anchor="middle" font-size="15" fill="#374151">in-memory · token-auth writes</text>
+
+  <!-- right box -->
+  <rect x="840" y="265" width="280" height="115" rx="16" fill="#162116" stroke="#ACF39D" stroke-width="2"/>
+  <text x="980" y="310" text-anchor="middle" font-size="25" font-weight="bold" fill="#ffffff">Widgets &amp; readers</text>
+  <text x="980" y="340" text-anchor="middle" font-size="17" fill="#9ca3af">REST + WebSocket fan-out</text>
+  <text x="980" y="363" text-anchor="middle" font-size="15" fill="#6b7280">public reads, owner-only writes</text>
+
+  <!-- arrows -->
+  <line x1="380" y1="236" x2="462" y2="295" stroke="#ACF39D" stroke-width="3" marker-end="url(#arrow)"/>
+  <line x1="380" y1="396" x2="462" y2="345" stroke="#ACF39D" stroke-width="3" marker-end="url(#arrow)"/>
+  <line x1="750" y1="322" x2="832" y2="322" stroke="#ACF39D" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <text x="455" y="230" text-anchor="middle" font-size="15" fill="#9ca3af">on change only</text>
+  <text x="791" y="305" text-anchor="middle" font-size="15" fill="#9ca3af">winner</text>
+
+  <text x="600" y="525" text-anchor="middle" font-size="21" fill="#d1d5db">No account. No third-party service. Your server, your state.</text>
+  <text x="600" y="558" text-anchor="middle" font-size="16" fill="#6b7280">plus a private session mode that stops syncing entirely</text>
+</svg>

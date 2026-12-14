@@ -78,6 +78,26 @@ export const projectsList: Project[] = [
     ],
   },
   {
+    cover_image: "/projects-cover/now-tuned.svg",
+    name: "now-tuned",
+    description:
+      "A self-hosted system that syncs the currently playing YouTube Music state from a Chrome extension and an Android app to a Go sync server. Each client posts state only when it changes with per-device bearer-token authentication, and the server keeps a partitioned per-client store where a playing client wins over paused ones, fanning the winner out to readers over REST and WebSocket. Includes a private listening session mode that deletes server state and stops syncing until turned off.",
+    live_preview: "/blog/building-now-tuned",
+    github_link: "https://github.com/rohitvpatil0810/now-tuned-chrome-extension",
+    technologies: [
+      "Go",
+      "WebSockets",
+      "REST API",
+      "Chrome Extension (MV3)",
+      "TypeScript",
+      "React",
+      "Kotlin",
+      "Jetpack Compose",
+      "Android MediaSession",
+      "Docker",
+    ],
+  },
+  {
     cover_image: "/projects-cover/log-ingestor-and-query-interface.png",
     name: "Log Ingestor and Query Interface",
     description:
