@@ -1,0 +1,108 @@
+---
+title: "Building v2data: recordings in, structured notes out"
+description: "How I built v2data, a hobby project that transcribes uploaded and live-recorded audio with Deepgram Nova-3 on Cloudflare Workers, turns it into structured notes, and then hit the deployment walls."
+date: "2026-12-22"
+tags: ["Spring Boot", "Next.js", "Cloudflare Workers", "Deepgram Nova-3", "WebSockets", "FFmpeg"]
+image: "/projects-cover/v2data.png"
+---
+
+I record a lot of things I never listen to again: lectures, calls, voice notes I make while walking. The recordings pile up, and the honest truth is that I will almost never press play on a forty-minute audio file to find the one decision buried in minute thirty-one. What I actually want is a transcript I can skim and notes I can search, without manually scrubbing through audio.
+
+That became **v2data**: upload a recording or record live in the browser, and get back a title, a transcript, and structured notes. The live site is at [v2data.rohitpatil.net](https://v2data.rohitpatil.net/), and it has been a hobby side project from the start.
+
+The strange part of the timeline: the backend and the transcriber worker started in July 2025 as an upload, transcribe, return-notes experiment. The actual web client did not exist until December 2026. For over a year v2data was an API with no home, then the client, FFmpeg segmentation, and live recording all landed in about a week.
+
+```text
+Browser (Next.js) ──► Spring Boot backend ──► Cloudflare Worker ──► Nova-3 (WebSocket)
+       ▲                      │                       │
+       │                      ├──► PostgreSQL (Flyway) └──► Llama 4 Scout (notes)
+       └── live transcript ◄──┤
+                              └──► Cloudflare R2 (audio files)
+```
+
+Three repos, because the pieces deploy very differently:
+
+- [v2data](https://github.com/rohitvpatil0810/v2data): the Spring Boot backend. Auth, file handling, processing orchestration, persistence.
+- [v2data-client](https://github.com/rohitvpatil0810/v2data-client): the Next.js web client, deployed on Vercel.
+- [v2data-transcriber](https://github.com/rohitvpatil0810/v2data-transcriber): a Cloudflare Worker that talks to Workers AI. It has to live on Cloudflare because that is where the AI binding is.
+
+## Auth had its own trap
+
+Building the client forced a second look at registration. The original flow took a password at sign-up and then sent a verification email, which creates an ugly edge case: if someone pre-registers an unverified account with an email they do not own, the password on that account is theirs, and the real owner re-registering later walks into an account they cannot unlock. The flow now registers with name and email only, validates the emailed token, and only then asks for a password and activates the account. Verification links also initially 404'd in the new client because the useful route and the emailed route did not match, which is the kind of bug you only find by clicking a real email link.
+
+Email itself sits behind a small sender interface with two providers, Mailgun SMTP and Resend, and automatic failover from one to the other when a provider is exhausted. The first startup with that interface failed for a very Spring reason: the transactional proxy implemented the interface, not the concrete service class everyone was injecting, so the fix was to inject the interface everywhere. Passwords are hashed with Argon2, and access tokens rotate through the refresh flow in the client, retrying a request once after a refresh instead of bouncing the user back to sign-in.
+
+## The upload path: segment, stream, delete
+
+Uploads look simple from the browser: pick a file, watch progress, land on a note page that polls through queued, processing, and completed states. Underneath, the backend downloads the original from object storage, runs FFmpeg to cut it into 30-second, 16 kHz mono WAV segments, uploads those segments to a temporary prefix in R2 with a JSON manifest, and hands the list to the worker.
+
+Why segment at all? A streaming speech-to-text socket wants audio fed in order, and I did not want the whole file held in memory anywhere, least of all on a small Render instance or in a worker. Complete 16 kHz WAV segments are decodable units I can pump one at a time and delete as they are consumed. One ten-minute test file became 21 segments, roughly 960 KB of PCM each, and the worker's logs showed each one fetched and pumped in order. The worker's Nova session also applies backpressure: if more than 512 KB is buffered waiting for the model socket to drain, it waits instead of piling audio into the connection.
+
+There is a fallback, because segmented transcription can fail at connect time for rate-limit or quota reasons: the backend falls back to sending the whole file to a direct path that chunks it into 1 MB pieces for Whisper. Failed notes also get a retry endpoint, because "just upload it again" is a terrible recovery story.
+
+Once the transcript exists, structured notes come from Llama 4 Scout with guided JSON decoding constrained to exactly two keys, `title` and `structuredNotes`. That model swap has its own story: the first version called Llama 3 8B and died in testing when Cloudflare deprecated it, error and all. Replacing the model constant with Llama 4 Scout kept the same prompt and response shape and widened the context window from roughly 8k to 131k tokens.
+
+The output side needed its own fixes. Notes first reached the dashboard as a raw JSON blob under the recording's full filename, and the model's default 256 output-token limit truncated real notes mid-string. Raising the limit to 8192 and adding guided JSON gave the dashboard a generated title instead of a filename and stopped the truncation roulette. The parser still has a salvage path that recovers title and notes from partially-formed JSON, because long transcripts will eventually find an edge case.
+
+## Live recording: the fun part
+
+Live recording is the feature I actually wanted. The browser captures microphone audio through an AudioWorklet at 16 kHz mono PCM, shows the interim transcript while you speak, and when you stop, redirects to the finished note.
+
+Browsers cannot set an `Authorization` header on a WebSocket handshake, so the flow is:
+
+| Step | Auth | Purpose |
+| ---- | ---- | ------- |
+| `POST /auth/live-ticket` | Bearer token | Exchange the access token for a short-lived ticket |
+| `GET /api/ws/live?ticket=<token>` | Ticket | Connect the browser socket to the backend |
+| Worker `/live` upgrade | `X-API-Key` header | Backend relays PCM frames to the worker |
+
+The ticket is requested *last*, after microphone permission and audio setup, because it expires in two minutes and a permission prompt should not be allowed to burn its lifetime. That ordering bug was mine in an earlier version of the flow.
+
+From there the backend is a relay with a memory: it forwards browser frames to the worker, writes them to a temporary WAV file, and sends interim and final transcript events back to the browser. The worker accepts the upgrade immediately and connects to Nova-3 in the background with retries while incoming frames buffer through a serialized pump chain. The alternative, awaiting the upstream connect before answering the upgrade, let slow connects hang the handshake until the runtime cancelled it.
+
+Upstream connects fail in interesting ways. Nova-3 sometimes answers with no socket at all, including `429` responses during testing, so the connect path retries with delays and now logs the exact upstream error body instead of a bare status code. Detected language was a smaller hunt: the field moved between result shapes depending on the transport, so the worker logs result keys only (never transcript content) to find where the language actually lives, and the extractor checks the several places Nova-3 can put it today, from a top-level detected language to ranked language lists on the first alternative. The client renders the result as a small language badge next to the transcript.
+
+On stop, the worker finishes the transcript, generates the title and notes, and sends one final `complete` message. The backend then rewrites the WAV header, uploads the recording to R2, persists a completed note, and the client navigates to it.
+
+My first successful end-to-end live test was deliberately boring: a few prepared sentences read aloud, interim text arriving while I spoke, and on stop a titled note with a summary and action items. Boring was good. After days of socket plumbing, boring meant it worked.
+
+### The WebSocket bug that ate the ending
+
+The backend's worker-side socket uses the JDK `java.net.http.WebSocket` client, which is demand-driven: nothing is delivered until you ask for it with `request()`. Without that call, only the first text message arrived. Interims looked promising, finals stopped, and the recording never completed, with no error anywhere. The fix was one line in `onOpen`:
+
+```java
+@Override
+public void onOpen(WebSocket webSocket) {
+    // Without request(), only the first worker message is delivered and
+    // the final "complete" is held back indefinitely.
+    webSocket.request(Long.MAX_VALUE);
+}
+```
+
+I have started checking `request()` in every JDK WebSocket client I write now. Streaming APIs rarely fail loudly when you forget the boring part.
+
+## Deploy day: three failures, three lessons
+
+Most of it worked locally. The backend had run on my machine since 2025, but segmentation and live recording were only days old. Deployment to Render on 22 December produced a run of separate failures in one morning, and every one of them was a local assumption leaking into production.
+
+**1. A Supabase connection string is not a JDBC URL.** The Docker build succeeded, then the app crashed on startup because the Postgres driver rejected the copied dashboard string: `Driver org.postgresql.Driver claims to not accept jdbcUrl, postgresql://...`. Spring feeds `DB_URL` straight to the driver, which wants `jdbc:postgresql://...`, with credentials in their own variables:
+
+```text
+DB_URL=jdbc:postgresql://db.<project-ref>.supabase.co:5432/postgres
+DB_USERNAME=postgres
+DB_PASSWORD=<password>
+```
+
+An intermediate attempt that only added the `jdbc:` prefix and left `postgres:<password>@` inside the URL failed too, this time as an unknown host, because the driver treated the whole userinfo string as the hostname.
+
+**2. The direct database host is IPv6-only.** With the URL fixed, startup failed with `java.net.SocketException: Network unreachable`, before authentication was even attempted. The direct Supabase host resolves to a single IPv6 endpoint and nothing else, and the Render instance had no IPv6 route to it. The fix was the Session Pooler endpoint on port 5432, with the pooler username form (`postgres.<project-ref>`). I specifically avoided the transaction pooler on 6543: PgBouncer in transaction mode is a bad neighbour for Flyway migrations and prepared statements.
+
+**3. Verbose GC logging buried the actual error.** The container entrypoint carried `-Xlog:gc*:stdout`, which enables every GC sub-tag. On a small free instance with frequent young collections, each pause printed a dozen lines, and the real startup error was hundreds of GC lines deep. I found it by filtering logs for `ERROR`. Removing the flag was a one-line Dockerfile change; the JVM default of GC warnings only is what production wanted all along.
+
+## What I took away
+
+- **Streaming systems are mostly flow-control problems.** Ticket timing, socket demand (`request()`), buffer draining, and serialized pump chains were the actual engineering. The happy-path transcription call was the easy part.
+- **Segmentation bought me three things at once:** bounded memory, retryable units, and a natural fallback path. Deleting temporary segments after use kept object storage from becoming a second copy of every recording.
+- **User-facing copy is not architecture documentation.** Early screens exposed raw JSON, long filenames, and stack names. Rewriting processing states and marketing pages around outcomes and plain language ("queued", "transcribing", "ready", "failed") made the product clearer than any explanation of my own pipeline could.
+
+v2data is live, best effort and all, at [v2data.rohitpatil.net](https://v2data.rohitpatil.net/). The three repos are linked at the top if you want to poke at the code.
