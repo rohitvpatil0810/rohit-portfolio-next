@@ -41,10 +41,10 @@ export const projectsList: Project[] = [
   },
   {
     cover_image: "/projects-cover/v2data.png",
-    name: "V2data",
+    name: "v2data",
     description:
-      "V2data is a Spring Boot application that enables users to upload audio recordings, which are then processed asynchronously through Spring Boot’s event-driven architecture for transcription and structured notes generation. The transcription and AI-powered notes generation are handled by a dedicated service built on Cloudflare Workers AI. The application also provides secure authentication with JWT-based authorization, email verification (via Mailgun SMTP relay), Cloudflare R2 object storage for audio files, and structured logging with Logback. The system is fully Dockerized with PostgreSQL and Flyway for database migrations.",
-    // live_preview: "",
+      "v2data turns audio recordings into structured, titled notes. Upload a file or record live in the browser and watch the transcript appear as you speak. A Next.js client talks to a Spring Boot backend that stores audio in Cloudflare R2, segments uploads with FFmpeg, and streams them to a Cloudflare Worker using Deepgram Nova-3 for transcription and Llama 4 Scout for notes generation. Live recording runs over a ticket-authenticated WebSocket relay, with PostgreSQL and Flyway underneath and JWT authentication with email verification. Deployed across Vercel, Render, and Cloudflare, it is a free hobby beta, so notes generation is best effort when upstream limits are reached.",
+    live_preview: "https://v2data.rohitpatil.net/",
     github_link: "https://github.com/rohitvpatil0810/v2data",
     technologies: [
       "Java",
@@ -53,11 +53,14 @@ export const projectsList: Project[] = [
       "Flyway",
       "Cloudflare R2 Object Storage",
       "Cloudflare Workers AI",
+      "Deepgram Nova-3",
+      "WebSocket",
+      "FFmpeg",
       "JWT",
-      "Mailgun (SMTP Relay)",
-      "Logback",
       "Docker",
-      "Docker Compose",
+      "Next.js",
+      "TypeScript",
+      "Tailwind CSS",
     ],
   },
   {
